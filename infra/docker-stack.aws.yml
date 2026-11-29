@@ -1,0 +1,134 @@
+version: "3.8"
+
+services:
+
+  postgres-productos:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: novaretail_productos
+      POSTGRES_USER: novaretail
+      POSTGRES_PASSWORD: ${DB_PRODUCTOS_PASSWORD}
+    volumes:
+      - postgres_productos_data:/var/lib/postgresql/data
+    networks:
+      - novaretail-network
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+  postgres-carrito:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: novaretail_carrito
+      POSTGRES_USER: novaretail
+      POSTGRES_PASSWORD: ${DB_CARRITO_PASSWORD}
+    volumes:
+      - postgres_carrito_data:/var/lib/postgresql/data
+    networks:
+      - novaretail-network
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+  ms-productos:
+    image: ghcr.io/benjaminjara012/novaretail-ms-productos:${IMAGE_TAG}
+    ports:
+      - "8081:8081"
+    environment:
+      DB_URL: jdbc:postgresql://postgres-productos:5432/novaretail_productos
+      DB_USERNAME: novaretail
+      DB_PASSWORD: ${DB_PRODUCTOS_PASSWORD}
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx384m"
+    networks:
+      - novaretail-network
+    deploy:
+      replicas: 2
+      placement:
+        max_replicas_per_node: 1
+      resources:
+        limits:
+          memory: 768M
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+
+  ms-carrito:
+    image: ghcr.io/benjaminjara012/novaretail-ms-carrito:${IMAGE_TAG}
+    ports:
+      - "8083:8083"
+    environment:
+      DB_URL: jdbc:postgresql://postgres-carrito:5432/novaretail_carrito
+      DB_USERNAME: novaretail
+      DB_PASSWORD: ${DB_CARRITO_PASSWORD}
+      PRODUCTOS_URL: http://ms-productos:8081
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx384m"
+    networks:
+      - novaretail-network
+    deploy:
+      replicas: 2
+      placement:
+        max_replicas_per_node: 1
+      resources:
+        limits:
+          memory: 768M
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+
+  ms-usuarios:
+    image: ghcr.io/benjaminjara012/novaretail-ms-usuarios:${IMAGE_TAG}
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_H2_CONSOLE_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx384m"
+    networks:
+      - novaretail-network
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == worker
+      resources:
+        limits:
+          memory: 768M
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+
+  ms-pedidos:
+    image: ghcr.io/benjaminjara012/novaretail-ms-pedidos:${IMAGE_TAG}
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_H2_CONSOLE_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx384m"
+    networks:
+      - novaretail-network
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == worker
+      resources:
+        limits:
+          memory: 768M
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+
+networks:
+  novaretail-network:
+    driver: overlay
+
+volumes:
+  postgres_productos_data:
+  postgres_carrito_data:
