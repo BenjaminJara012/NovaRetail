@@ -17,9 +17,50 @@ source /opt/novaretail/deploy.env
 echo "Desplegando NovaRetail: $IMAGE_TAG"
 
 docker stack deploy \
-    --detach=false \
     -c /opt/novaretail/docker-stack.aws.yml \
     novaretail
+
+
+# Esperar la actualizacion de los microservicios
+echo "Esperando la estabilizacion de Docker Swarm..."
+
+for intento in $(seq 1 60); do
+
+    PENDIENTES=0
+
+    for servicio in ms-productos ms-carrito ms-usuarios ms-pedidos; do
+
+        ESTADO=$(docker service inspect \
+            --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{else}}none{{end}}' \
+            "novaretail_$servicio")
+
+        case "$ESTADO" in
+            completed|none)
+                ;;
+            paused|rollback_started|rollback_paused|rollback_completed)
+                echo "Error actualizando $servicio: $ESTADO"
+                exit 1
+                ;;
+            *)
+                PENDIENTES=$((PENDIENTES + 1))
+                ;;
+        esac
+
+    done
+
+    if [ "$PENDIENTES" -eq 0 ]; then
+        echo "Actualizacion completada"
+        break
+    fi
+
+    sleep 5
+
+done
+
+if [ "$PENDIENTES" -ne 0 ]; then
+    echo "Tiempo de espera agotado"
+    exit 1
+fi
 
 # Mostrar estado de los servicios
 docker stack services novaretail
