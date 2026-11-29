@@ -140,3 +140,86 @@ jobs:
             ghcr.io/${{ env.OWNER }}/novaretail-${{ matrix.image }}:1.0
           cache-from: type=gha
           cache-to: type=gha,mode=max
+  deploy-aws:
+    name: Deploy - AWS Docker Swarm
+    needs: docker-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ep3-docker'
+
+    environment: aws-lab
+
+    concurrency:
+      group: novaretail-aws
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
+      MANAGER_ID: ${{ vars.AWS_MANAGER_INSTANCE_ID }}
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Verificar conexion con AWS
+        run: |
+          aws sts get-caller-identity
+
+      - name: Desplegar en Docker Swarm mediante SSM
+        shell: bash
+        run: |
+          STACK_B64=$(base64 -w 0 infra/docker-stack.aws.yml)
+          SCRIPT_B64=$(base64 -w 0 infra/deploy.sh)
+
+          PARAMETERS=$(jq -n \
+            --arg stack "$STACK_B64" \
+            --arg script "$SCRIPT_B64" \
+            --arg tag "$GITHUB_SHA" \
+            '{commands: [
+              "set -eu",
+              "mkdir -p /opt/novaretail",
+              ("echo " + $stack + " | base64 -d > /opt/novaretail/docker-stack.aws.yml"),
+              ("echo " + $script + " | base64 -d > /opt/novaretail/deploy.sh"),
+              "chmod 700 /opt/novaretail/deploy.sh",
+              ("bash /opt/novaretail/deploy.sh " + $tag)
+            ], executionTimeout: ["900"]}')
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$MANAGER_ID" \
+            --document-name AWS-RunShellScript \
+            --parameters "$PARAMETERS" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "Comando SSM: $COMMAND_ID"
+
+          for i in $(seq 1 90); do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$MANAGER_ID" \
+              --query Status \
+              --output text 2>/dev/null || true)
+
+            case "$STATUS" in
+              Success|Failed|Cancelled|TimedOut)
+                break
+                ;;
+            esac
+
+            sleep 10
+          done
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$MANAGER_ID" \
+            --query '{Estado:Status,Salida:StandardOutputContent,Errores:StandardErrorContent}' \
+            --output json
+
+          test "$STATUS" = "Success"
