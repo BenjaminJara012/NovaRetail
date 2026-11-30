@@ -111,6 +111,9 @@ services:
     environment:
       SPRING_H2_CONSOLE_ENABLED: "false"
       JAVA_TOOL_OPTIONS: "-Xms128m -Xmx384m"
+      AWS_REGION: us-east-1
+      SQS_ENABLED: "true"
+      SQS_QUEUE_URL: ${SQS_QUEUE_URL}
     networks:
       - novaretail-network
     deploy:

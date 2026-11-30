@@ -13,6 +13,14 @@ export IMAGE_TAG="$1"
 # Cargar configuracion privada del servidor
 source /opt/novaretail/deploy.env
 
+# Verificar la configuracion de SQS antes del despliegue
+if [ -z "${SQS_QUEUE_URL:-}" ]; then
+    echo "Error: SQS_QUEUE_URL no esta configurada"
+    exit 1
+fi
+
+export SQS_QUEUE_URL
+
 # Actualizar los servicios de Docker Swarm
 echo "Desplegando NovaRetail: $IMAGE_TAG"
 
