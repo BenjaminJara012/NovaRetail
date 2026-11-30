@@ -1,4 +1,3 @@
-
 package com.novaretail.ms_Pedidos.service;
 
 import com.novaretail.ms_Pedidos.model.PedidoModel;
@@ -10,13 +9,17 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
-
 public class PedidoService {
 
     private final PedidoRepository pedidoRepository;
+    private final SqsPublisherService sqsPublisherService;
 
-    public PedidoService(PedidoRepository pedidoRepository) {
+    public PedidoService(
+            PedidoRepository pedidoRepository,
+            SqsPublisherService sqsPublisherService) {
+
         this.pedidoRepository = pedidoRepository;
+        this.sqsPublisherService = sqsPublisherService;
     }
 
     public List<PedidoModel> obtenerPedidos() {
@@ -34,7 +37,11 @@ public class PedidoService {
         pedido.setEstado("PENDIENTE");
         pedido.setFechaPedido(LocalDateTime.now());
 
-        return pedidoRepository.save(pedido);
+        PedidoModel nuevo = pedidoRepository.save(pedido);
+
+        sqsPublisherService.publicarPedido(nuevo);
+
+        return nuevo;
     }
 
     public PedidoModel actualizarPedido(Long id, PedidoModel datos) {
