@@ -1,3 +1,4 @@
+
 services:
 
   # Base de datos de productos
@@ -13,6 +14,11 @@ services:
       - "5433:5432"
     volumes:
       - postgres_productos_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U novaretail -d novaretail_productos"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   # Base de datos de carrito
   postgres-carrito:
@@ -27,37 +33,78 @@ services:
       - "5434:5432"
     volumes:
       - postgres_carrito_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U novaretail -d novaretail_carrito"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  # Base de datos de usuarios
-  postgres-usuarios:
-    image: postgres:17
-    container_name: novaretail-postgres-usuarios
+  # Microservicio de productos
+  ms-productos:
+    image: novaretail/ms-productos:1.0
+    build:
+      context: ./ms-productos
+      dockerfile: Dockerfile
+    container_name: novaretail-ms-productos
     restart: unless-stopped
-    environment:
-      POSTGRES_DB: novaretail_usuarios
-      POSTGRES_USER: novaretail
-      POSTGRES_PASSWORD: novaretail_dev
     ports:
-      - "5435:5432"
-    volumes:
-      - postgres_usuarios_data:/var/lib/postgresql/data
+      - "8081:8081"
+    environment:
+      DB_URL: jdbc:postgresql://postgres-productos:5432/novaretail_productos
+      DB_USERNAME: novaretail
+      DB_PASSWORD: novaretail_dev
+    depends_on:
+      postgres-productos:
+        condition: service_healthy
 
-  # Base de datos de pedidos
-  postgres-pedidos:
-    image: postgres:17
-    container_name: novaretail-postgres-pedidos
+  # Microservicio de carrito
+  ms-carrito:
+    image: novaretail/ms-carrito:1.0
+    build:
+      context: ./ms-carrito
+      dockerfile: Dockerfile
+    container_name: novaretail-ms-carrito
     restart: unless-stopped
-    environment:
-      POSTGRES_DB: novaretail_pedidos
-      POSTGRES_USER: novaretail
-      POSTGRES_PASSWORD: novaretail_dev
     ports:
-      - "5436:5432"
-    volumes:
-      - postgres_pedidos_data:/var/lib/postgresql/data
+      - "8083:8083"
+    environment:
+      DB_URL: jdbc:postgresql://postgres-carrito:5432/novaretail_carrito
+      DB_USERNAME: novaretail
+      DB_PASSWORD: novaretail_dev
+      PRODUCTOS_URL: http://ms-productos:8081
+    depends_on:
+      postgres-carrito:
+        condition: service_healthy
+      ms-productos:
+        condition: service_started
+
+  # Microservicio de usuarios
+  ms-usuarios:
+    image: novaretail/ms-usuarios:1.0
+    build:
+      context: ./ms-Usuarios
+      dockerfile: Dockerfile
+    container_name: novaretail-ms-usuarios
+    restart: unless-stopped
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_H2_CONSOLE_ENABLED: "false"
+
+  # Microservicio de pedidos
+  ms-pedidos:
+    image: novaretail/ms-pedidos:1.0
+    build:
+      context: ./ms-Pedidos
+      dockerfile: Dockerfile
+    container_name: novaretail-ms-pedidos
+    restart: unless-stopped
+    ports:
+      - "8084:8084"
+    environment:
+      SPRING_H2_CONSOLE_ENABLED: "false"
+
 
 volumes:
   postgres_productos_data:
   postgres_carrito_data:
-  postgres_usuarios_data:
-  postgres_pedidos_data:

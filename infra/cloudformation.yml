@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: Infraestructura Docker Swarm para NovaRetail
+
+Parameters:
+
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+
+  AmiId:
+    Type: AWS::EC2::Image::Id
+
+  InstanceType:
+    Type: String
+    Default: t3.medium
+
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Default: vockey
+
+  InstanceProfile:
+    Type: String
+    Default: LabInstanceProfile
+
+Resources:
+
+  #Grpo de seguridad compartido
+  SwarmSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Red privada Docker Swarm NovaRetail
+      VpcId: !Ref VpcId
+      Tags:
+        - Key: Name
+          Value: novaretail-swarm-sg
+
+  # Comunicacion interna entre los nodos
+  SwarmInternalTraffic:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref SwarmSecurityGroup
+      SourceSecurityGroupId: !Ref SwarmSecurityGroup
+      IpProtocol: '-1'
+
+  # Nodo Manager
+  ManagerInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds:
+        - !Ref SwarmSecurityGroup
+
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -eux
+          dnf install -y docker
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+
+      Tags:
+        - Key: Name
+          Value: novaretail-manager
+        - Key: Project
+          Value: NovaRetail
+
+  # Nodo Worker
+  WorkerInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyName
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds:
+        - !Ref SwarmSecurityGroup
+
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -eux
+          dnf install -y docker
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+
+      Tags:
+        - Key: Name
+          Value: novaretail-worker
+        - Key: Project
+          Value: NovaRetail
+
+Outputs:
+
+  ManagerInstanceId:
+    Description: Identificador del nodo Manager
+    Value: !Ref ManagerInstance
+
+  ManagerPublicIP:
+    Description: IP publica del Manager
+    Value: !GetAtt ManagerInstance.PublicIp
+
+  ManagerPrivateIP:
+    Description: IP privada del Manager
+    Value: !GetAtt ManagerInstance.PrivateIp
+
+  WorkerInstanceId:
+    Description: Identificador del nodo Worker
+    Value: !Ref WorkerInstance
+
+  WorkerPublicIP:
+    Description: IP publica del Worker
+    Value: !GetAtt WorkerInstance.PublicIp
+
+  WorkerPrivateIP:
+    Description: IP privada del Worker
+    Value: !GetAtt WorkerInstance.PrivateIp
+
+  SecurityGroupId:
+    Description: Grupo de seguridad del cluster
+    Value: !Ref SwarmSecurityGroup

@@ -1,0 +1,229 @@
+name: NovaRetail CI/CD
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'feature/**'
+    paths-ignore:
+      - '**/*.md'
+
+  pull_request:
+    branches:
+      - main
+      - develop
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  # Compilación y pruebas de los microservicios
+  build-test:
+    name: Build y Test - ${{ matrix.service }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: ms-productos
+            java: '21'
+            database: novaretail_productos
+
+          - service: ms-carrito
+            java: '21'
+            database: novaretail_carrito
+
+          - service: ms-Usuarios
+            java: '17'
+            database: ''
+
+          - service: ms-Pedidos
+            java: '17'
+            database: ''
+
+    services:
+      postgres:
+        image: ${{ matrix.database != '' && 'postgres:17' || '' }}
+        env:
+          POSTGRES_DB: ${{ matrix.database }}
+          POSTGRES_USER: novaretail
+          POSTGRES_PASSWORD: novaretail_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U novaretail"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: ${{ matrix.service }}/pom.xml
+
+      - name: Compilar y ejecutar pruebas
+        working-directory: ${{ matrix.service }}
+        env:
+          DB_URL: jdbc:postgresql://localhost:5432/${{ matrix.database }}
+          DB_USERNAME: novaretail
+          DB_PASSWORD: novaretail_dev
+        run: mvn -B clean verify
+
+      - name: Guardar resultados de pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-${{ matrix.service }}
+          path: ${{ matrix.service }}/target/surefire-reports/
+          if-no-files-found: ignore
+
+  # Construcción y publicación de imágenes Docker
+  docker-publish:
+    name: Docker - ${{ matrix.image }}
+    needs: build-test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+
+    permissions:
+      contents: read
+      packages: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: ms-productos
+            image: ms-productos
+
+          - service: ms-carrito
+            image: ms-carrito
+
+          - service: ms-Usuarios
+            image: ms-usuarios
+
+          - service: ms-Pedidos
+            image: ms-pedidos
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar nombre del propietario
+        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Iniciar sesión en GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construir y publicar imagen
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          file: ./${{ matrix.service }}/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ env.OWNER }}/novaretail-${{ matrix.image }}:${{ github.sha }}
+            ghcr.io/${{ env.OWNER }}/novaretail-${{ matrix.image }}:1.0
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+  deploy-aws:
+    name: Deploy - AWS Docker Swarm
+    needs: docker-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    environment: aws-lab
+
+    concurrency:
+      group: novaretail-aws
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
+      MANAGER_ID: ${{ vars.AWS_MANAGER_INSTANCE_ID }}
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Verificar conexion con AWS
+        run: |
+          aws sts get-caller-identity
+
+      - name: Desplegar en Docker Swarm mediante SSM
+        shell: bash
+        run: |
+          STACK_B64=$(base64 -w 0 infra/docker-stack.aws.yml)
+          SCRIPT_B64=$(base64 -w 0 infra/deploy.sh)
+
+          PARAMETERS=$(jq -n \
+            --arg stack "$STACK_B64" \
+            --arg script "$SCRIPT_B64" \
+            --arg tag "$GITHUB_SHA" \
+            '{commands: [
+              "set -eu",
+              "mkdir -p /opt/novaretail",
+              ("echo " + $stack + " | base64 -d > /opt/novaretail/docker-stack.aws.yml"),
+              ("echo " + $script + " | base64 -d > /opt/novaretail/deploy.sh"),
+              "chmod 700 /opt/novaretail/deploy.sh",
+              ("bash /opt/novaretail/deploy.sh " + $tag)
+            ], executionTimeout: ["900"]}')
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$MANAGER_ID" \
+            --document-name AWS-RunShellScript \
+            --parameters "$PARAMETERS" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "Comando SSM: $COMMAND_ID"
+
+          for i in $(seq 1 90); do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$MANAGER_ID" \
+              --query Status \
+              --output text 2>/dev/null || true)
+
+            case "$STATUS" in
+              Success|Failed|Cancelled|TimedOut)
+                break
+                ;;
+            esac
+
+            sleep 10
+          done
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$MANAGER_ID" \
+            --query '{Estado:Status,Salida:StandardOutputContent,Errores:StandardErrorContent}' \
+            --output json
+
+          test "$STATUS" = "Success"
