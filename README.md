@@ -10,6 +10,8 @@ El proyecto implementa una arquitectura de microservicios independientes, comuni
 
 La infraestructura se encuentra desplegada en AWS mediante instancias EC2 y Docker Swarm.
 
+La arquitectura incorpora servicios serverless de AWS para el procesamiento asíncrono de pedidos mediante Amazon SQS, AWS Lambda y Amazon API Gateway, utilizando autenticación IAM y monitoreo mediante Amazon CloudWatch.
+
 ## 2. Tecnologías utilizadas
 
 - Java 17 y Java 21.
@@ -30,6 +32,13 @@ La infraestructura se encuentra desplegada en AWS mediante instancias EC2 y Dock
 - JUnit 5 y Mockito.
 - Postman.
 - Git y GitHub.
+- Amazon SQS.
+- AWS Lambda.
+- Amazon API Gateway.
+- AWS IAM.
+- Amazon CloudWatch.
+- AWS SDK para Java.
+- Python 3.12.
 
 ## 3. Arquitectura de microservicios
 
@@ -44,6 +53,10 @@ Cada microservicio mantiene responsabilidades independientes.
 
 El microservicio `ms-carrito` se comunica con `ms-productos` mediante HTTP utilizando RestClient, para consultar información, precios y disponibilidad de los productos.
 
+El microservicio `ms-pedidos` publica eventos de creación de pedidos en Amazon SQS. Estos eventos son consumidos de forma asíncrona por AWS Lambda y registrados en Amazon CloudWatch.
+
+Adicionalmente, Amazon API Gateway proporciona un endpoint protegido mediante AWS IAM para publicar eventos directamente en la cola SQS.
+
 ## 4. Estructura del repositorio
 
 - `.github/workflows/ci-cd.yml`: pipeline de integración y despliegue continuo.
@@ -57,6 +70,9 @@ El microservicio `ms-carrito` se comunica con `ms-productos` mediante HTTP utili
 - `docker-compose.yml`: entorno local contenerizado.
 - `docker-stack.yml`: configuración local de Docker Swarm.
 - `.gitattributes`: configuración de finales de línea para scripts Bash.
+- `infra/serverless/provision.sh`: script de aprovisionamiento de SQS, Lambda y API Gateway.
+- `infra/serverless/lambda_function.py`: función de procesamiento asíncrono de pedidos.
+- `infra/serverless/README.md`: documentación de la arquitectura serverless.
 
 ## 5. Requisitos previos
 
@@ -76,16 +92,19 @@ Para el despliegue en AWS:
 - Cuenta o laboratorio AWS autorizado.
 - AWS CLI.
 - Permisos para utilizar EC2, CloudFormation y Systems Manager.
+- Permisos para utilizar Amazon SQS, AWS Lambda, API Gateway, IAM y CloudWatch.
+- Rol IAM `LabRole` disponible en AWS Academy.
+- Bash y utilidad `zip` para ejecutar el aprovisionamiento serverless.
 
 ## 6. Clonar el repositorio
 
 ```bash
 git clone https://github.com/BenjaminJara012/NovaRetail.git
 cd NovaRetail
-git checkout feature/ep3-docker
+git checkout main
 ```
 
-La rama `feature/ep3-docker` contiene la implementación de contenerización, infraestructura distribuida y CI/CD de la tercera evaluación, pendiente de integración definitiva en `develop`.
+La rama `main` contiene la versión final integrada del proyecto, incluyendo los cuatro microservicios, contenerización, infraestructura distribuida, CI/CD y arquitectura serverless.
 
 ## 7. Ejecución local mediante Docker Compose
 
@@ -406,7 +425,11 @@ El archivo `.github/workflows/ci-cd.yml` automatiza tres etapas principales.
 
 El script `infra/deploy.sh` realiza la actualización y las comprobaciones posteriores al despliegue.
 
-Durante la tercera evaluación, el despliegue automático se encuentra habilitado para la rama `feature/ep3-docker`, utilizando el entorno `aws-lab`.
+El despliegue automático utiliza el entorno `aws-lab` de GitHub Actions. Durante las pruebas de integración se utilizó la rama `feature/ep3-integracion`.
+
+El pipeline está configurado para realizar el despliegue automático desde la rama `main`.
+
+El script `infra/deploy.sh` verifica que la variable `SQS_QUEUE_URL` esté configurada antes de actualizar los servicios Docker Swarm.
 
 ### Configuración de GitHub Actions
 
@@ -473,6 +496,24 @@ El pipeline correspondiente al commit `5c9e306` finalizó exitosamente.
 
 Posteriormente se verificó que las cuatro aplicaciones utilizaban las nuevas imágenes, que las ocho tareas del stack se encontraban en ejecución y que los datos de PostgreSQL se conservaron.
 
+### Despliegue integrado final
+
+El pipeline correspondiente al commit `92c8f84` finalizó exitosamente, incorporando la integración entre Docker Swarm y los servicios serverless.
+
+| Indicador | Resultado |
+|---|---|
+| Jobs exitosos | 9/9 |
+| Duración total del pipeline | 3 minutos y 53 segundos |
+| Duración del despliegue AWS | 1 minuto y 13 segundos |
+| Tareas en ejecución | 8/8 |
+| Integración SQS desde Docker Swarm | Exitosa |
+| Procesamiento mediante Lambda | Exitoso |
+| Registro de eventos en CloudWatch | Exitoso |
+| Prueba mediante Postman | HTTP 200 OK |
+
+Se verificó la publicación automática de un evento al crear un pedido desde el microservicio desplegado en AWS, comprobando la coincidencia del MessageId entre Spring Boot y CloudWatch.
+
+
 ## 19. Seguridad y limitaciones
 
 - Las credenciales de AWS se almacenan mediante GitHub Secrets en el entorno de despliegue.
@@ -484,7 +525,13 @@ Posteriormente se verificó que las cuatro aplicaciones utilizaban las nuevas im
 - La recuperación automática de contenedores no implica alta disponibilidad completa de la infraestructura.
 - El clúster dispone de un único Manager y las bases de datos PostgreSQL mantienen una sola réplica.
 
-La integración definitiva de AWS SQS, Lambda y API Gateway corresponde a una etapa adicional del proyecto grupal.
+- API Gateway protege el endpoint de eventos mediante autenticación AWS IAM y firma SigV4.
+- La cola SQS utiliza cifrado administrado por AWS SQS.
+- Los contenedores desplegados en EC2 obtienen credenciales mediante el perfil de instancia IAM.
+- API Gateway recibe eventos directamente en SQS y no actúa como puerta de entrada de los cuatro microservicios.
+- Lambda procesa y registra los eventos, pero no modifica el estado de los pedidos en la base de datos.
+- La persistencia del pedido y la publicación del evento no constituyen una operación atómica.
+- El rol LabRole corresponde al entorno académico de AWS Academy. En producción se recomienda utilizar roles independientes con permisos de mínimo privilegio.
 
 ## 20. Control de versiones
 
@@ -499,3 +546,40 @@ Los cambios se integran mediante Pull Requests.
 ## 21. Autores
 
 Proyecto académico desarrollado en parejas para la asignatura Java: Diseño y Construcción de Soluciones Nativas en Nube.
+
+## 22. Arquitectura serverless
+
+NovaRetail incorpora procesamiento asíncrono de eventos mediante servicios administrados de AWS.
+
+### Flujos de comunicación
+
+- Spring Boot en Docker Swarm → Amazon SQS → AWS Lambda → CloudWatch.
+- Postman → API Gateway (AWS IAM) → Amazon SQS → AWS Lambda → CloudWatch.
+
+### Aprovisionamiento
+
+La infraestructura serverless puede aprovisionarse mediante el script:
+
+```bash
+bash infra/serverless/provision.sh
+```
+
+El script obtiene dinámicamente la información de la cuenta AWS, crea los recursos serverless y muestra las URLs necesarias para configurar el despliegue.
+
+Está diseñado para un entorno nuevo y requiere permisos AWS suficientes y el rol LabRole existente.
+
+### Resultados de integración
+
+| Prueba | Resultado |
+|---|---|
+| Publicación directa en SQS | Exitosa |
+| API Gateway sin autenticación | HTTP 403 |
+| API Gateway con firma SigV4 | HTTP 200 |
+| Creación de pedido desde Docker Swarm | HTTP 201 |
+| Publicación automática desde Spring Boot | Exitosa |
+| Prueba mediante Postman | HTTP 200 OK |
+| Tiempo de respuesta Postman | 582 ms |
+| Procesamiento Lambda del evento de Postman | 2,18 ms |
+| Memoria utilizada por Lambda | 32 MB |
+
+Para consultar las instrucciones detalladas de aprovisionamiento, configuración y pruebas, revisar la [documentación serverless](infra/serverless/README.md).
