@@ -150,7 +150,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ep3-docker'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
     environment: aws-lab
 
